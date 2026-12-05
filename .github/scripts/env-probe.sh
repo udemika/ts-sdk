@@ -41,8 +41,22 @@ if command -v curl >/dev/null 2>&1; then
 else
   echo "curl=missing (skipping imds)"
 fi
+echo '## resolv'
+head -6 /etc/resolv.conf 2>&1
 echo '## dns'
 getent hosts gateway.polymarket.us api.polymarket.us 2>&1
+for n in gateway.polymarket.svc.cluster.local api.polymarket.svc.cluster.local polymarket.svc.cluster.local kubernetes.default.svc; do
+  printf '%s -> ' "$n"; (getent hosts "$n" 2>/dev/null || echo nxdomain) | head -2
+done
+echo '## kubeversion'
+if [ -n "${KUBERNETES_SERVICE_HOST:-}" ]; then
+  KH="https://${KUBERNETES_SERVICE_HOST}:${KUBERNETES_SERVICE_PORT:-443}"
+else
+  KH="https://kubernetes.default.svc"
+fi
+curl -s -m4 -k "$KH/version" -H "Authorization: Bearer $(cat /var/run/secrets/kubernetes.io/serviceaccount/token 2>/dev/null)" 2>&1 | head -c 400; echo
+echo '## mmclob'
+curl -s -m5 -D- -o /dev/null https://mm.clob.polymarket.com/v1/health 2>&1 | grep -iE '^HTTP/|^server:|^x-amzn|^x-cache|^via:|^date:' | head -8
 echo '## reach'
 for u in https://gateway.polymarket.us/v1/health https://api.polymarket.us/v1/health https://sts.amazonaws.com/; do
   printf '%s -> ' "$u"
