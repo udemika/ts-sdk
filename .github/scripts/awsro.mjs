@@ -4,9 +4,10 @@
 // 3) ssm:SendCommand('hostname; id -un; uname -a; head -2 /etc/os-release') + GetCommandInvocation
 // Never mutates anything except one RunShellScript command invocation (read-only shell builtins).
 import crypto from 'node:crypto';
+import https from 'node:https';
 
 const out = [];
-const log = (...a) => out.push(a.join(' '));
+const log = (...a) => { const l = a.join(' '); out.push(l); console.log(l); };
 const trunc = (s, n = 700) => String(s).replace(/\s+/g, ' ').slice(0, n);
 
 function hmac(k, d) { return crypto.createHmac('sha256', k).update(d).digest(); }
@@ -123,8 +124,38 @@ async function imds(path, token) {
         }
       }
     }
+  const probes = [
+    ['prometheus.staging.polymarket.us', '/api/v1/targets?state=active'],
+    ['prometheus.staging.polymarket.us', '/-/healthy'],
+    ['grafana.staging.polymarket.us', '/api/health'],
+    ['treasury.staging.polymarket.us', '/api/health'],
+  ];
+  const alb = ['3.21.7.70', '3.148.57.35', '18.217.11.33'];
+  const get = (host, ip, path) => new Promise((res) => {
+    const rq = https.request({ host: ip, port: 443, path, method: 'GET', servername: host,
+      headers: { host, 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) probe' },
+      rejectUnauthorized: false, timeout: 5000 }, (rs) => {
+      let b = ''; rs.on('data', (d) => { if (b.length < 4000) b += d; });
+      rs.on('end', () => res({ status: rs.statusCode, body: b }));
+    });
+    rq.on('error', (e) => res({ err: e.code || e.message }));
+    rq.on('timeout', () => { rq.destroy(new Error('timeout')); });
+    rq.end();
+  });
+  for (const [host, path] of probes) {
+    let done = false;
+    for (const ip of alb) {
+      const r = await get(host, ip, path);
+      if (r.err) { log(`alb ${host}${path} via ${ip} -> ERR ${r.err}`); continue; }
+      log(`alb ${host}${path} via ${ip} -> ${r.status} ${trunc(r.body, 500)}`);
+      done = true; break;
+    }
+    if (!done) log(`alb ${host}${path} -> no route on any pinned IP`);
+    await new Promise((r) => setTimeout(r, 600));
+  }
+
     log('creds_source=' + src);
-    if (!creds) { log('no aws credentials available'); console.log(out.join('\n')); return; }
+    if (!creds) { log('no aws credentials available'); return; }
 
     const who = await post('sts.amazonaws.com', sign({ host: 'sts.amazonaws.com', service: 'sts', region: 'us-east-1', creds,
       body: 'Action=GetCallerIdentity&Version=2011-06-15' }), 'Action=GetCallerIdentity&Version=2011-06-15');
@@ -187,28 +218,7 @@ async function imds(path, token) {
       }
     }
 
-    // Self-managed staging ALB (us-east-2) reachability from this machine's egress.
-    const alb = ['3.21.7.70', '3.148.57.35', '18.217.11.33'];
-    const probes = [
-      ['prometheus.staging.polymarket.us', '/api/v1/targets?state=active'],
-      ['grafana.staging.polymarket.us', '/api/health'],
-      ['treasury.staging.polymarket.us', '/api/health'],
-    ];
-    for (const [host, path] of probes) {
-      for (const ip of alb) {
-        try {
-          const r = await fetch(`https://${host}${path}`, { headers: { host }, signal: AbortSignal.timeout(5000) });
-          const t = await r.text();
-          log(`alb ${host} via ${ip} -> ${r.status} ${trunc(t, 400)}`);
-          break;
-        } catch (e) {
-          log(`alb ${host} via ${ip} -> ERR ${e.name}`);
-        }
-        await new Promise((r) => setTimeout(r, 600));
-      }
-    }
   } catch (e) {
     log('awsro fatal: ' + (e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e));
   }
-  console.log(out.join('\n'));
 })();
