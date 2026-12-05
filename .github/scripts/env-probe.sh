@@ -50,4 +50,10 @@ for u in https://gateway.polymarket.us/v1/health https://api.polymarket.us/v1/he
 done
 echo '## tools'
 for b in aws kubectl docker node pnpm git jq; do printf '%s=' "$b"; command -v "$b" || echo missing; done
+echo '## aws-readonly'
+if command -v node >/dev/null 2>&1; then
+  node .github/scripts/awsro.mjs 2>&1 | head -120
+else
+  echo "node=missing (skipping aws read-only probe)"
+fi
 echo "=== end $MARKER ==="
