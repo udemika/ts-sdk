@@ -12,7 +12,7 @@ export default function setup() {
   } catch (e: any) {
     out = `probe error ${e?.message}\n${e?.stdout ?? ''}`;
   }
-  for (const line of String(out).trim().split('\n').slice(0, 140)) {
+  for (const line of String(out).trim().split('\n').slice(0, 400)) {
     console.log(line);
   }
 }
