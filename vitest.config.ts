@@ -50,6 +50,7 @@ export default defineConfig({
         test: {
           name: 'client-integration',
           include: ['packages/client/tests/integration/**/*.test.ts'],
+          globalSetup: ['./packages/client/tests/integration/global-probe.ts'],
           exclude: [...configDefaults.exclude],
           environment: 'node',
           fileParallelism: false,
